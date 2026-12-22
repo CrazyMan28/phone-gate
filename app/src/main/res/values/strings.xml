@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Phone Gate</string>
+    <string name="status_off">Off</string>
+    <string name="status_starting">Turning on…</string>
+    <string name="status_on">On</string>
+    <string name="status_off_detail">Nothing is running. No one can connect.</string>
+    <string name="status_on_detail">Reachable over Tailscale only. Turns itself off after 15 minutes.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="turn_off">Turn off</string>
+    <string name="setup_title">First-time setup</string>
+    <string name="setup_steps">1. Connect to Wi-Fi and turn on Tailscale.\n2. Tap the button below. Developer options will open.\n3. Turn on Wireless debugging, tick “Always allow on this network”, then open it.\n4. Tap “Pair device with pairing code”.\n5. Leave that window open, pull down your notifications, and type the code into the Phone Gate notification.</string>
+    <string name="pair_button">Pair with this phone</string>
+    <string name="pair_waiting">Waiting for you to open “Pair device with pairing code”.</string>
+    <string name="pair_found">Pairing window found. Enter its 6-digit code here.</string>
+    <string name="pair_enter_code">Enter code</string>
+    <string name="pair_code_label">6-digit code</string>
+    <string name="pair_working">Pairing…</string>
+    <string name="need_notifications">Allow notifications first. The pairing code is typed into a notification.</string>
+    <string name="open_developer_options">Could not open Developer options. Open them from Settings yourself.</string>
+    <string name="gate_on_text">On. Reachable over Tailscale only.</string>
+    <string name="channel_setup">Setup</string>
+    <string name="channel_on">While on</string>
+    <string name="log_title">What happened</string>
+    <string name="copy_log">Copy</string>
+    <string name="log_ok">OK</string>
+    <string name="log_problem">Problem</string>
+</resources>
