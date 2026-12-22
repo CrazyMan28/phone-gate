@@ -21,6 +21,7 @@ import dev.kihi.phonegate.domain.AdbService
 import dev.kihi.phonegate.domain.GateController
 import dev.kihi.phonegate.domain.PortFinder
 import dev.kihi.phonegate.ui.MainActivity
+import java.io.IOException
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
@@ -94,9 +95,13 @@ class GateService : Service() {
     }
 
     private suspend fun waitForPairingWindow() {
-        val port = runCatching { ports.find(AdbService.PAIRING, PAIRING_WAIT) }
-            .onFailure { gate.problem(it.message ?: "Search failed.") }
-            .getOrNull()
+        // Catch only IOException: swallowing a cancellation here would stop the action that replaced this one.
+        val port = try {
+            ports.find(AdbService.PAIRING, PAIRING_WAIT)
+        } catch (e: IOException) {
+            gate.problem(e.message ?: "Search failed.")
+            null
+        }
         if (port == null) {
             gate.problem("No pairing window was found.")
             stopSelf()
