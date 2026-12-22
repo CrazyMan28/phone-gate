@@ -60,6 +60,9 @@ sealed interface HomeAction {
     data object TurnOff : HomeAction
     data object AllowAll : HomeAction
     data object StopAllowAll : HomeAction
+    data object CopyCommand : HomeAction
+    data object ShareCommand : HomeAction
+    data object NewToken : HomeAction
     data object CopyLog : HomeAction
 }
 
@@ -85,6 +88,7 @@ fun HomeScreen(state: HomeUiState, onAction: (HomeAction) -> Unit, modifier: Mod
                 item(key = "recent-title") { SectionTitle(R.string.recent_title, Modifier.widthIn(max = 560.dp)) }
                 items(state.recent.take(20), key = { "recent-${it.id}" }) { RecentRow(it, Modifier.widthIn(max = 560.dp)) }
             }
+            item(key = "connect") { ConnectSection(onAction, Modifier.widthIn(max = 560.dp)) }
             item(key = "setup") { SetupSection(state.phase, onAction, Modifier.widthIn(max = 560.dp)) }
             if (state.log.isNotEmpty()) {
                 item(key = "log-title") { LogHeader(onAction, Modifier.widthIn(max = 560.dp)) }
@@ -202,6 +206,27 @@ private fun SetupSection(phase: GatePhase, onAction: (HomeAction) -> Unit, modif
             enabled = phase == GatePhase.OFF,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.pair_button)) }
+    }
+}
+
+/** The command itself is never shown, because it holds the token and screen readers would see it. */
+@Composable
+private fun ConnectSection(onAction: (HomeAction) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        SectionTitle(R.string.connect_title)
+        Text(stringResource(R.string.connect_detail), style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            val half = Modifier.weight(1f).heightIn(min = 48.dp)
+            FilledTonalButton(onClick = { onAction(HomeAction.ShareCommand) }, modifier = half) {
+                Text(stringResource(R.string.connect_share))
+            }
+            OutlinedButton(onClick = { onAction(HomeAction.CopyCommand) }, modifier = half) {
+                Text(stringResource(R.string.connect_copy))
+            }
+        }
+        TextButton(onClick = { onAction(HomeAction.NewToken) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.connect_new_token))
+        }
     }
 }
 

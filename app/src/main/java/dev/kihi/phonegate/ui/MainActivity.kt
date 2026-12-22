@@ -2,11 +2,13 @@ package dev.kihi.phonegate.ui
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -17,9 +19,12 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.kihi.phonegate.R
+import dev.kihi.phonegate.data.net.TokenStore
 import dev.kihi.phonegate.domain.ApprovalManager
 import dev.kihi.phonegate.domain.GateController
+import dev.kihi.phonegate.domain.GateUrl
 import dev.kihi.phonegate.domain.MonotonicClock
+import dev.kihi.phonegate.domain.TailnetAddressSource
 import dev.kihi.phonegate.domain.ToolGate
 import dev.kihi.phonegate.service.GateService
 import dev.kihi.phonegate.ui.home.HomeAction
@@ -35,6 +40,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var tools: ToolGate
     @Inject lateinit var clock: MonotonicClock
     @Inject lateinit var ownerCheck: OwnerCheck
+    @Inject lateinit var tokens: TokenStore
+    @Inject lateinit var tailnet: TailnetAddressSource
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startPairing() else gate.problem(getString(R.string.need_notifications))
@@ -62,6 +69,13 @@ class MainActivity : ComponentActivity() {
             HomeAction.StopAllowAll -> approvals.stopAllowAll()
             HomeAction.TurnOff -> GateService.turnOff(this)
             HomeAction.CopyLog -> copyLog()
+            HomeAction.CopyCommand -> connectCommand()?.let(::copySecret)
+            HomeAction.ShareCommand -> connectCommand()?.let(::share)
+            HomeAction.NewToken -> confirmed(R.string.connect_new_token) {
+                tokens.replace()
+                GateService.turnOff(this)
+                gate.note(getString(R.string.connect_token_replaced))
+            }
         }
     }
 
@@ -84,6 +98,27 @@ class MainActivity : ComponentActivity() {
             .putExtra(":settings:show_fragment_args", highlight)
         runCatching { startActivity(settings) }
             .onFailure { gate.problem(getString(R.string.open_developer_options)) }
+    }
+
+    private fun connectCommand(): String? {
+        val address = tailnet.current()
+        if (address == null) gate.problem(getString(R.string.need_tailscale))
+        return address?.let { GateUrl.connectCommand(it, tokens.token()) }
+    }
+
+    private fun copySecret(command: String) {
+        val clip = ClipData.newPlainText("Phone Gate", command)
+        // Keeps the token out of the clipboard preview.
+        if (Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        }
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        gate.note(getString(R.string.connect_copied))
+    }
+
+    private fun share(command: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, command)
+        startActivity(Intent.createChooser(send, null))
     }
 
     private fun copyLog() {

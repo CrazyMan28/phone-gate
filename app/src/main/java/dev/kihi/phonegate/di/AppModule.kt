@@ -11,8 +11,15 @@ import dagger.hilt.components.SingletonComponent
 import dev.kihi.phonegate.data.adb.AdbShellBackend
 import dev.kihi.phonegate.data.adb.NsdPortFinder
 import dev.kihi.phonegate.data.adb.SystemWirelessDebugging
+import dev.kihi.phonegate.data.mcp.ApkDownloader
+import dev.kihi.phonegate.data.mcp.ApkReader
+import dev.kihi.phonegate.data.mcp.PictureShrinker
 import dev.kihi.phonegate.data.net.KtorGateServer
 import dev.kihi.phonegate.data.net.VpnTailnetAddressSource
+import dev.kihi.phonegate.data.phone.AndroidApkReader
+import dev.kihi.phonegate.data.phone.ApkStore
+import dev.kihi.phonegate.data.phone.BitmapShrinker
+import dev.kihi.phonegate.data.phone.GithubDownloader
 import dev.kihi.phonegate.domain.AppIdentity
 import dev.kihi.phonegate.domain.GateServer
 import dev.kihi.phonegate.domain.MonotonicClock
@@ -22,6 +29,7 @@ import dev.kihi.phonegate.domain.ShellBackend
 import dev.kihi.phonegate.domain.TailnetAddressSource
 import dev.kihi.phonegate.domain.WirelessDebugging
 import dev.kihi.phonegate.ui.ScreenGuard
+import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
@@ -43,10 +51,20 @@ abstract class AppModule {
     @Binds abstract fun tailnet(impl: VpnTailnetAddressSource): TailnetAddressSource
     @Binds abstract fun server(impl: KtorGateServer): GateServer
     @Binds abstract fun ownScreen(impl: ScreenGuard): OwnScreen
+    @Binds abstract fun pictures(impl: BitmapShrinker): PictureShrinker
+    @Binds abstract fun apkReader(impl: AndroidApkReader): ApkReader
+    @Binds abstract fun downloader(impl: GithubDownloader): ApkDownloader
 
     companion object {
         @Provides
-        fun identity(@ApplicationContext context: Context) = AppIdentity(context.packageName)
+        fun identity(@ApplicationContext context: Context) = AppIdentity(
+            context.packageName,
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+        )
+
+        @Provides
+        @Singleton
+        fun apks(@ApplicationContext context: Context, clock: MonotonicClock) = ApkStore(File(context.cacheDir, "apks"), clock)
 
         @Provides
         fun clock() = MonotonicClock { SystemClock.elapsedRealtime().milliseconds }

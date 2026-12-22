@@ -1,6 +1,7 @@
 package dev.kihi.phonegate.data.adb
 
 import android.os.Build
+import dev.kihi.phonegate.domain.RawResult
 import dev.kihi.phonegate.domain.ShellBackend
 import dev.kihi.phonegate.domain.ShellProtocol
 import dev.kihi.phonegate.domain.ShellResult
@@ -9,6 +10,7 @@ import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.PrivateKey
 import java.security.cert.Certificate
 import java.util.UUID
@@ -16,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,27 +52,56 @@ class AdbShellBackend @Inject constructor(identities: AdbIdentityStore) : ShellB
         if (!connected) throw IOException("The phone's wireless debugging did not accept the connection.")
     }
 
-    override suspend fun exec(command: String, timeout: Duration): ShellResult = withContext(Dispatchers.IO) {
-        val marker = "__pg_${UUID.randomUUID()}"
-        val stream = manager.openStream("shell:${ShellProtocol.wrap(command, marker)}")
-        // Reads block, so the only way to enforce a time limit is to close the stream.
-        val watchdog = launch {
-            delay(timeout)
-            runCatching { stream.close() }
-        }
-        try {
-            ShellProtocol.parse(stream.readToEnd().decodeToString(), marker)
-        } finally {
-            watchdog.cancel()
-            runCatching { stream.close() }
-        }
+    // "shell:" runs on a terminal, so closing the stream also stops the command.
+    override suspend fun exec(command: String, timeout: Duration): ShellResult {
+        val marker = newMarker()
+        val raw = run("shell:${ShellProtocol.wrap(command, marker)}", marker, timeout, input = null)
+        return ShellResult(raw.bytes.decodeToString().replace("\r\n", "\n"), raw.exitCode)
     }
+
+    // "exec:" has no terminal in between, which would change the bytes.
+    override suspend fun execRaw(command: String, timeout: Duration, input: InputStream?): RawResult {
+        val marker = newMarker()
+        return run("exec:${ShellProtocol.wrapRaw(command, marker)}", marker, timeout, input)
+    }
+
+    private suspend fun run(service: String, marker: String, timeout: Duration, input: InputStream?): RawResult =
+        withContext(Dispatchers.IO) {
+            val stream = manager.openStream(service)
+            // Reads and writes block. Closing the stream is the only way to stop them, on a timeout
+            // and also when the caller goes away. Undispatched, so the close is always in place.
+            val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    delay(timeout)
+                } finally {
+                    runCatching { stream.close() }
+                }
+            }
+            if (input != null) launch { runCatching { stream.feed(input) } }
+            try {
+                stream.readUntil(marker)
+            } finally {
+                closer.cancel()
+            }
+        }
+
+    private fun newMarker() = "__pg_${UUID.randomUUID()}"
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) { manager.disconnect() }
 
-    private fun AdbStream.readToEnd(): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
+    private fun AdbStream.feed(input: InputStream) {
+        val buffer = ByteArray(CHUNK)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return
+            write(buffer, 0, count)
+            flush()
+        }
+    }
+
+    private fun AdbStream.readUntil(marker: String): RawResult {
+        val out = Output()
+        val buffer = ByteArray(CHUNK)
         while (out.size() < MAX_OUTPUT) {
             // The library throws instead of returning -1 when the stream closes with nothing left.
             val count = try {
@@ -79,8 +111,14 @@ class AdbShellBackend @Inject constructor(identities: AdbIdentityStore) : ShellB
             }
             if (count < 0) break
             out.write(buffer, 0, count)
+            // Never wait for the stream to close: the library can miss that and hang.
+            out.finished(marker)?.let { return it }
         }
-        return out.toByteArray()
+        return RawResult(out.toByteArray(), exitCode = null)
+    }
+
+    private class Output : ByteArrayOutputStream() {
+        fun finished(marker: String) = ShellProtocol.finished(buf, count, marker)
     }
 
     private fun Throwable.describe() = "${javaClass.simpleName}: ${message ?: "no details"}"
@@ -99,6 +137,7 @@ class AdbShellBackend @Inject constructor(identities: AdbIdentityStore) : ShellB
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
-        const val MAX_OUTPUT = 8 * 1024 * 1024
+        const val CHUNK = 64 * 1024
+        const val MAX_OUTPUT = 32 * 1024 * 1024
     }
 }

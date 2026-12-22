@@ -35,15 +35,17 @@ class GateController @Inject constructor(
     private val server: GateServer,
     private val approvals: ApprovalManager,
     private val clock: MonotonicClock,
+    private val lastUse: LastUse,
 ) {
     private val mutex = Mutex()
-    @Volatile private var lastUsed = Duration.ZERO
     @Volatile private var servingOn: InetAddress? = null
     private val _state = MutableStateFlow(GateState())
     val state: StateFlow<GateState> = _state.asStateFlow()
 
     suspend fun turnOn(): Boolean = mutex.withLock {
         if (_state.value.phase == GatePhase.ON) return@withLock true
+        // A fingerprint confirmed after the gate went off must not carry over into this session.
+        approvals.reset()
         _state.value = GateState(GatePhase.STARTING)
         val started = guarded {
             val address = tailnet.current() ?: fail("Tailscale is not connected on this phone.")
@@ -51,7 +53,7 @@ class GateController @Inject constructor(
             connectShell()
             server.start(address)
             servingOn = address
-            markUsed()
+            lastUse.mark()
             note("Server is listening on the Tailscale address only.")
         }
         if (started) _state.update { it.copy(phase = GatePhase.ON) } else shutDown()
@@ -64,18 +66,13 @@ class GateController @Inject constructor(
         note("Turned off.")
     }
 
-    /** Call for every request that passes the token check. Keeps the gate from timing out while in use. */
-    fun markUsed() {
-        lastUsed = clock.now()
-    }
-
     /** Runs while the gate is on, and returns the reason once it has to turn off. */
     suspend fun superviseUntilOff(): String {
         var lostAt: Duration? = null
         while (true) {
             delay(CHECK_EVERY)
             if (tailnet.current() != servingOn) return "Tailscale disconnected, so the gate turned off."
-            if (clock.now() - lastUsed >= IDLE_LIMIT) return "Not used for 30 minutes, so the gate turned off."
+            if (lastUse.idleFor() >= IDLE_LIMIT) return "Not used for 30 minutes, so the gate turned off."
             if (shell.isConnected) {
                 lostAt = null
                 continue
