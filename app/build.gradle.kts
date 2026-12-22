@@ -58,6 +58,12 @@ android {
     }
 }
 
+// Hilt 2.61 brings a metadata reader that stops at Kotlin 2.4. Use the one that matches our Kotlin.
+// Remove this once Hilt supports Kotlin 2.5 by itself.
+configurations.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:${libs.versions.kotlin.get()}")
+}
+
 dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.activity.compose)
