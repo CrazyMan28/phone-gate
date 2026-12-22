@@ -1,5 +1,6 @@
 package dev.kihi.phonegate
 
+import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -11,11 +12,17 @@ import dev.kihi.phonegate.data.adb.AdbShellBackend
 import dev.kihi.phonegate.data.net.KtorGateServer
 import dev.kihi.phonegate.data.net.TokenStore
 import dev.kihi.phonegate.data.net.gateModule
+import dev.kihi.phonegate.data.phone.AndroidApkReader
+import dev.kihi.phonegate.data.phone.BitmapShrinker
 import dev.kihi.phonegate.domain.RequestGuard
+import dev.kihi.phonegate.domain.ShellProtocol
+import dev.kihi.phonegate.domain.UiDump
 import dev.kihi.phonegate.ui.MainActivity
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import java.io.File
 import java.net.InetAddress
+import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
@@ -34,6 +41,8 @@ class SmokeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private val phone by lazy { TestPhone(File(context.cacheDir, "test-apks")) }
 
     @Test fun appOpensSwitchedOff() {
         compose.onNodeWithText("Off").assertIsDisplayed()
@@ -56,7 +65,7 @@ class SmokeTest {
 
     @Test fun serverRunsOnAndroidAndRefusesNonTailnetCallers() = runBlocking {
         // A raw socket avoids needing permission for unencrypted HTTP just for this test.
-        val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") { gateModule(RequestGuard("t".repeat(43))) }
+        val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") { gateModule(RequestGuard("t".repeat(43)), phone.mcp, phone.store) }
         server.start(wait = false)
         try {
             val port = server.engine.resolvedConnectors().first().port
@@ -73,9 +82,44 @@ class SmokeTest {
     @Test fun serverRefusesToListenOutsideTheTailnet() {
         listOf("127.0.0.1", "0.0.0.0", "192.168.0.5").forEach { address ->
             assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { KtorGateServer(TokenStore(context)).start(InetAddress.getByName(address)) }
+                runBlocking { KtorGateServer(TokenStore(context), phone.mcp, phone.store).start(InetAddress.getByName(address)) }
             }
         }
+    }
+
+    @Test fun androidShellReportsExitCodesAndStopsReadingByItself() {
+        fun run(script: String, input: String = ""): Pair<String, Int?> {
+            val process = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
+            process.outputStream.apply { write(input.toByteArray()); flush() } // Left open on purpose, like a debug stream.
+            val output = process.inputStream.readBytes()
+            val result = ShellProtocol.finished(output, output.size, "MARK")!!
+            return result.bytes.decodeToString() to result.exitCode
+        }
+        assertEquals("hi\n" to 3, run(ShellProtocol.wrap("echo hi; exit 3", "MARK")))
+        assertEquals("hi\n" to 3, run(ShellProtocol.wrapRaw("echo hi; exit 3", "MARK")))
+        assertEquals("hello" to 0, run(ShellProtocol.wrapRaw("head -c 5", "MARK"), input = "hello"))
+    }
+
+    @Test fun readsTheScreenListWithAndroidsOwnParser() {
+        val xml = "<hierarchy><node class=\"a.Button\" text=\"A &amp; B\" bounds=\"[0,0][10,20]\" clickable=\"true\"/></hierarchy>"
+        assertEquals("Button \"A & B\" at 5,10 (clickable)", UiDump.parse(xml).single().toString())
+    }
+
+    @Test fun readsWhoSignedAnApk() {
+        val summary = AndroidApkReader(context).read(File(context.applicationInfo.sourceDir))!!
+        assertEquals(context.packageName, summary.packageName)
+        assertEquals("Phone Gate", summary.label)
+        assertEquals(64, summary.signer!!.length)
+        val junk = File(context.cacheDir, "junk.apk").apply { writeText("not an apk") }
+        assertEquals(null, AndroidApkReader(context).read(junk))
+    }
+
+    @Test fun shrinksScreenshots() {
+        val png = ByteArrayOutputStream().also { Bitmap.createBitmap(1440, 3120, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val shot = BitmapShrinker().shrink(png.toByteArray())
+        assertEquals(1_568, shot.height)
+        assertEquals(1440 to 3120, shot.screenWidth to shot.screenHeight)
+        assertEquals("image/jpeg", shot.mimeType)
     }
 
     @Test fun connectingToSomethingThatIsNotAdbFailsCleanly() {

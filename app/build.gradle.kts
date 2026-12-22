@@ -49,6 +49,12 @@ android {
 
     buildFeatures { compose = true }
 
+    // Test helpers used both on the JVM and on the emulator.
+    sourceSets {
+        getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
+        getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
+    }
+
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
@@ -80,6 +86,7 @@ dependencies {
     implementation(libs.coroutines.android)
 
     implementation(libs.ktor.server.cio)
+    implementation(libs.serialization.json)
     implementation(libs.libadb)
     implementation(libs.conscrypt)
     implementation(libs.bouncycastle.pkix)

@@ -16,6 +16,12 @@ class TokenStore @Inject constructor(@ApplicationContext context: Context) {
     @Synchronized
     fun token(): String {
         if (file.exists()) file.readText().takeIf { it.length >= 43 }?.let { return it }
+        return replace()
+    }
+
+    /** The old token stops working the next time the gate turns on. */
+    @Synchronized
+    fun replace(): String {
         val bytes = ByteArray(32).also(SecureRandom()::nextBytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes).also(file::writeText)
     }

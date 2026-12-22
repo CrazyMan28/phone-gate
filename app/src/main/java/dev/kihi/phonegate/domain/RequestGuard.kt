@@ -13,9 +13,11 @@ class RequestGuard(token: String) {
         require(token.length >= 32) { "Token is too short" }
     }
 
-    fun check(peer: String, origin: String?, authorization: String?): Verdict = when {
+    /** [hasUploadLink] stands in for the token, for the one upload that link was made for. */
+    fun check(peer: String, origin: String?, authorization: String?, hasUploadLink: Boolean = false): Verdict = when {
         !isTailnetPeer(peer) -> Verdict.NOT_TAILNET
         origin != null -> Verdict.FROM_BROWSER
+        hasUploadLink -> Verdict.ALLOWED
         !MessageDigest.isEqual(expected, authorization.orEmpty().toByteArray()) -> Verdict.BAD_TOKEN
         else -> Verdict.ALLOWED
     }

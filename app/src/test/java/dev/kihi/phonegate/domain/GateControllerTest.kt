@@ -1,6 +1,7 @@
 package dev.kihi.phonegate.domain
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -49,13 +50,18 @@ class GateControllerTest {
             commands += command
             return ShellResult(if (command == "id") idOutput else "", 0)
         }
+        override suspend fun execRaw(command: String, timeout: Duration, input: InputStream?) = RawResult(ByteArray(0), 0)
         override suspend fun disconnect() { shellConnected = false }
         override suspend fun start(address: InetAddress) { servingOn = address }
         override suspend fun stop() { servingOn = null }
     }
 
-    private fun controller(f: Fakes, clock: MonotonicClock = MonotonicClock { Duration.ZERO }) =
-        GateController(AppIdentity("dev.kihi.phonegate"), f, f, f, f, f, ApprovalManager(clock), clock)
+    private fun controller(
+        f: Fakes,
+        clock: MonotonicClock = MonotonicClock { Duration.ZERO },
+        approvals: ApprovalManager = ApprovalManager(clock),
+        lastUse: LastUse = LastUse(clock),
+    ) = GateController(AppIdentity("dev.kihi.phonegate", "1"), f, f, f, f, f, approvals, clock, lastUse)
 
     private fun TestScope.testClock() = MonotonicClock { testScheduler.currentTime.milliseconds }
 
@@ -132,15 +138,24 @@ class GateControllerTest {
     }
 
     @Test fun `turns off after 30 minutes without use, counted from the last use`() = runTest {
-        val gate = controller(Fakes(tailnetIp), testClock())
+        val lastUse = LastUse(testClock())
+        val gate = controller(Fakes(tailnetIp), testClock(), lastUse = lastUse)
         gate.turnOn()
         val reason = async { gate.superviseUntilOff() }
         advanceTimeBy(20.minutes)
-        gate.markUsed()
+        lastUse.mark()
         advanceTimeBy(29.minutes)
         assertFalse("still in use", reason.isCompleted)
         advanceTimeBy(2.minutes)
         assertTrue(reason.await().contains("30 minutes"))
+    }
+
+    @Test fun `allow all never carries over into a new session`() = runTest {
+        val approvals = ApprovalManager(testClock())
+        val gate = controller(Fakes(tailnetIp), testClock(), approvals)
+        approvals.startAllowAll()
+        gate.turnOn()
+        assertFalse(approvals.allowAllActive)
     }
 
     @Test fun `turns off as soon as Tailscale drops or changes address`() = runTest {
