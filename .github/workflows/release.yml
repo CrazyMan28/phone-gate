@@ -51,6 +51,7 @@ jobs:
           apk="phone-gate-0.1.$BUILD_NUMBER.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs "$apk"
+          bash .github/scripts/check_permissions.sh "$apk"
           sha256sum "$apk" | tee "$apk.sha256"
           echo "apk=$apk" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
