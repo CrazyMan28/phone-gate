@@ -3,10 +3,16 @@ package dev.kihi.phonegate.domain
 import java.io.IOException
 import java.net.InetAddress
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -29,6 +35,7 @@ class GateControllerTest {
         var wirelessOn: Boolean? = null
         val commands = mutableListOf<String>()
 
+        override val isConnected get() = shellConnected
         override fun current() = address
         override fun set(on: Boolean) { wirelessOn = on }
         override suspend fun find(service: AdbService, timeout: Duration) = port
@@ -47,7 +54,10 @@ class GateControllerTest {
         override suspend fun stop() { servingOn = null }
     }
 
-    private fun controller(f: Fakes) = GateController(AppIdentity("dev.kihi.phonegate"), f, f, f, f, f)
+    private fun controller(f: Fakes, clock: MonotonicClock = MonotonicClock { Duration.ZERO }) =
+        GateController(AppIdentity("dev.kihi.phonegate"), f, f, f, f, f, ApprovalManager(clock), clock)
+
+    private fun TestScope.testClock() = MonotonicClock { testScheduler.currentTime.milliseconds }
 
     private fun assertFullyOff(gate: GateController, f: Fakes) {
         assertEquals(GatePhase.OFF, gate.state.value.phase)
@@ -119,5 +129,56 @@ class GateControllerTest {
         assertEquals(null, f.servingOn)
         assertFalse(f.shellConnected)
         assertEquals(GatePhase.OFF, gate.state.value.phase)
+    }
+
+    @Test fun `turns off after 30 minutes without use, counted from the last use`() = runTest {
+        val gate = controller(Fakes(tailnetIp), testClock())
+        gate.turnOn()
+        val reason = async { gate.superviseUntilOff() }
+        advanceTimeBy(20.minutes)
+        gate.markUsed()
+        advanceTimeBy(29.minutes)
+        assertFalse("still in use", reason.isCompleted)
+        advanceTimeBy(2.minutes)
+        assertTrue(reason.await().contains("30 minutes"))
+    }
+
+    @Test fun `turns off as soon as Tailscale drops or changes address`() = runTest {
+        listOf(null, InetAddress.getByName("100.100.9.9")).forEach { changed ->
+            val f = Fakes(tailnetIp)
+            val gate = controller(f, testClock())
+            gate.turnOn()
+            val reason = async { gate.superviseUntilOff() }
+            f.address = changed
+            advanceTimeBy(4.seconds)
+            assertTrue(reason.await().contains("Tailscale"))
+        }
+    }
+
+    @Test fun `a short Wi-Fi drop reconnects and stays on`() = runTest {
+        val f = Fakes(tailnetIp)
+        val gate = controller(f, testClock())
+        gate.turnOn()
+        val reason = async { gate.superviseUntilOff() }
+        f.shellConnected = false
+        f.connectError = IOException("no Wi-Fi")
+        advanceTimeBy(20.seconds)
+        f.connectError = null
+        advanceTimeBy(2.minutes)
+        assertTrue(f.shellConnected)
+        assertFalse(reason.isCompleted)
+        reason.cancelAndJoin()
+    }
+
+    @Test fun `a long Wi-Fi drop turns the gate off`() = runTest {
+        val f = Fakes(tailnetIp)
+        val gate = controller(f, testClock())
+        gate.turnOn()
+        val reason = async { gate.superviseUntilOff() }
+        f.shellConnected = false
+        f.connectError = IOException("no Wi-Fi")
+        advanceTimeBy(70.seconds)
+        assertTrue(reason.isCompleted)
+        assertTrue(reason.await().contains("debug connection"))
     }
 }

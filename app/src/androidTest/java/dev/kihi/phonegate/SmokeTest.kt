@@ -3,6 +3,7 @@ package dev.kihi.phonegate
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kihi.phonegate.data.adb.AdbIdentityStore
@@ -20,7 +21,9 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +38,13 @@ class SmokeTest {
     @Test fun appOpensSwitchedOff() {
         compose.onNodeWithText("Off").assertIsDisplayed()
         compose.onNodeWithText("Turn on").assertIsDisplayed()
+    }
+
+    @Test fun appKnowsWhenItsOwnScreenIsShowing() {
+        val guard = (context.applicationContext as PhoneGateApp).screenGuard
+        assertTrue(guard.isVisible())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertFalse(guard.isVisible())
     }
 
     @Test fun keyIsCreatedOnceAndReloaded() {

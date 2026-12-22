@@ -26,6 +26,8 @@ import kotlinx.coroutines.withContext
 class AdbShellBackend @Inject constructor(identities: AdbIdentityStore) : ShellBackend {
     private val manager by lazy { Manager(identities.loadOrCreate()) }
 
+    override val isConnected: Boolean get() = manager.isConnected
+
     override suspend fun pair(port: Int, code: String) = withContext(Dispatchers.IO) {
         try {
             manager.pair(LOOPBACK, port, code)

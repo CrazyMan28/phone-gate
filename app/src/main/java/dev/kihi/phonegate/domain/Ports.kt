@@ -6,6 +6,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Runs commands as the phone's own debugging (shell) user. */
 interface ShellBackend {
+    val isConnected: Boolean
     suspend fun pair(port: Int, code: String)
     suspend fun connect(port: Int)
     suspend fun exec(command: String, timeout: Duration = 20.seconds): ShellResult

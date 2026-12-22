@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,16 +17,24 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.kihi.phonegate.R
+import dev.kihi.phonegate.domain.ApprovalManager
 import dev.kihi.phonegate.domain.GateController
+import dev.kihi.phonegate.domain.MonotonicClock
+import dev.kihi.phonegate.domain.ToolGate
 import dev.kihi.phonegate.service.GateService
 import dev.kihi.phonegate.ui.home.HomeAction
 import dev.kihi.phonegate.ui.home.HomeScreen
+import dev.kihi.phonegate.ui.home.HomeUiState
 import dev.kihi.phonegate.ui.theme.PhoneGateTheme
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var gate: GateController
+    @Inject lateinit var approvals: ApprovalManager
+    @Inject lateinit var tools: ToolGate
+    @Inject lateinit var clock: MonotonicClock
+    @Inject lateinit var ownerCheck: OwnerCheck
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startPairing() else gate.problem(getString(R.string.need_notifications))
@@ -33,20 +42,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
         enableEdgeToEdge()
         setContent {
             val state by gate.state.collectAsStateWithLifecycle()
-            PhoneGateTheme { HomeScreen(state, ::onAction) }
+            val recent by tools.recent.collectAsStateWithLifecycle()
+            val allowAllUntil by approvals.allowAllUntil.collectAsStateWithLifecycle()
+            val allowAllLeft by rememberTimeLeft(clock, allowAllUntil)
+            PhoneGateTheme { HomeScreen(HomeUiState(state.phase, state.log, allowAllLeft, recent), ::onAction) }
         }
     }
 
     private fun onAction(action: HomeAction) {
         when (action) {
             HomeAction.Pair -> pair()
-            HomeAction.TurnOn -> GateService.turnOn(this)
+            HomeAction.TurnOn -> confirmed(R.string.turn_on_confirm) { GateService.turnOn(this) }
+            HomeAction.AllowAll -> confirmed(R.string.allow_all_confirm) { approvals.startAllowAll() }
+            HomeAction.StopAllowAll -> approvals.stopAllowAll()
             HomeAction.TurnOff -> GateService.turnOff(this)
             HomeAction.CopyLog -> copyLog()
         }
+    }
+
+    private fun confirmed(title: Int, action: () -> Unit) = ownerCheck.ask(this, getString(title)) { problem ->
+        if (problem == null) action() else gate.problem(problem)
     }
 
     private fun pair() {

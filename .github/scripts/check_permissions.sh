@@ -7,6 +7,7 @@ android.permission.FOREGROUND_SERVICE
 android.permission.FOREGROUND_SERVICE_SPECIAL_USE
 android.permission.INTERNET
 android.permission.POST_NOTIFICATIONS
+android.permission.USE_BIOMETRIC
 android.permission.WRITE_SECURE_SETTINGS'
 aapt="$(find "$ANDROID_HOME/build-tools" -name 'aapt2' -o -name 'aapt2.exe' | sort -V | tail -1)"
 # AndroidX adds one private permission named after the app itself. It gives no access to anything.
