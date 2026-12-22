@@ -1,0 +1,19 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+*.apk
+*.aab
+# Signing material and secrets never belong in this repo
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+password.txt
+.env*
+.mcp.json
