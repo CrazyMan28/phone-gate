@@ -18,9 +18,13 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.kihi.phonegate.R
 import dev.kihi.phonegate.di.AppScope
 import dev.kihi.phonegate.domain.AdbService
+import dev.kihi.phonegate.domain.ApprovalManager
+import dev.kihi.phonegate.domain.ApprovalRequest
+import dev.kihi.phonegate.domain.DisplayText
 import dev.kihi.phonegate.domain.GateController
 import dev.kihi.phonegate.domain.PortFinder
 import dev.kihi.phonegate.ui.MainActivity
+import dev.kihi.phonegate.ui.approval.ApprovalActivity
 import java.io.IOException
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.minutes
@@ -35,10 +39,12 @@ import kotlinx.coroutines.launch
 class GateService : Service() {
     @Inject lateinit var gate: GateController
     @Inject lateinit var ports: PortFinder
+    @Inject lateinit var approvals: ApprovalManager
     @Inject @AppScope lateinit var scope: CoroutineScope
 
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private var job: Job? = null
+    private var prompts: Job? = null
     private var pairingPort: Int? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,10 +57,22 @@ class GateService : Service() {
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL_ON, getString(R.string.channel_on), NotificationManager.IMPORTANCE_LOW),
         )
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL_ASK, getString(R.string.channel_ask), NotificationManager.IMPORTANCE_HIGH),
+        )
+        prompts = scope.launch {
+            approvals.pending.collect { request ->
+                if (request == null) notifications.cancel(ASK_ID) else notifications.notify(ASK_ID, askNotification(request))
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_ANSWER -> {
+                approvals.answer(intent.getLongExtra(EXTRA_ID, -1), intent.getBooleanExtra(EXTRA_ALLOW, false))
+                if (job == null) stopSelf()
+            }
             ACTION_PAIR -> {
                 showForeground(setupNotification(getString(R.string.pair_waiting)))
                 switchTo(::waitForPairingWindow)
@@ -77,6 +95,8 @@ class GateService : Service() {
     }
 
     override fun onDestroy() {
+        prompts?.cancel()
+        notifications.cancel(ASK_ID)
         val last = job
         scope.launch {
             last?.cancelAndJoin()
@@ -129,8 +149,9 @@ class GateService : Service() {
 
     private suspend fun stayOn() {
         if (gate.turnOn()) {
-            delay(MAX_ON)
+            val reason = gate.superviseUntilOff()
             gate.turnOff()
+            gate.problem(reason)
         }
         stopSelf()
     }
@@ -163,6 +184,40 @@ class GateService : Service() {
         return base(CHANNEL_SETUP, getString(R.string.pair_found)).addAction(action).build()
     }
 
+    private fun askNotification(request: ApprovalRequest): Notification {
+        val detail = DisplayText.reveal(request.detail)
+        val open = ApprovalActivity.open(this, allowAll = false)
+        val builder = Notification.Builder(this, CHANNEL_ASK)
+            .setSmallIcon(R.drawable.ic_gate)
+            .setContentTitle(getString(R.string.approval_title, request.tool))
+            .setContentText(detail)
+            .setStyle(Notification.BigTextStyle().bigText(detail))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+            .setTimeoutAfter(ApprovalManager.ANSWER_LIMIT.inWholeMilliseconds)
+            .addAction(button(R.string.deny, answer(request.id, allow = false), needsUnlock = false))
+        if (DisplayText.fitsInNotification(detail)) {
+            builder.addAction(button(R.string.allow_once, answer(request.id, allow = true), needsUnlock = true))
+        } else {
+            builder.addAction(button(R.string.review, open, needsUnlock = true))
+        }
+        return builder.addAction(button(R.string.allow_all, ApprovalActivity.open(this, allowAll = true), needsUnlock = true)).build()
+    }
+
+    private fun answer(id: Long, allow: Boolean) = PendingIntent.getService(
+        this,
+        if (allow) 21 else 20,
+        intent(this, ACTION_ANSWER).putExtra(EXTRA_ID, id).putExtra(EXTRA_ALLOW, allow),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun button(label: Int, intent: PendingIntent, needsUnlock: Boolean): Notification.Action {
+        val builder = Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_gate), getString(label), intent)
+        // Someone holding the locked phone may say no, but not yes.
+        if (Build.VERSION.SDK_INT >= 31) builder.setAuthenticationRequired(needsUnlock)
+        return builder.build()
+    }
+
     private fun onNotification(): Notification {
         val off = PendingIntent.getForegroundService(this, 2, intent(this, ACTION_OFF), PendingIntent.FLAG_IMMUTABLE)
         val action = Notification.Action.Builder(
@@ -180,7 +235,11 @@ class GateService : Service() {
         private const val CHANNEL_ON = "on"
         private const val KEY_CODE = "code"
         private const val NOTIFICATION_ID = 1
-        private val MAX_ON = 15.minutes
+        private const val ASK_ID = 2
+        private const val CHANNEL_ASK = "ask"
+        private const val ACTION_ANSWER = "dev.kihi.phonegate.ANSWER"
+        private const val EXTRA_ID = "id"
+        private const val EXTRA_ALLOW = "allow"
         private val PAIRING_WAIT = 5.minutes
 
         private fun intent(context: Context, action: String) = Intent(context, GateService::class.java).setAction(action)

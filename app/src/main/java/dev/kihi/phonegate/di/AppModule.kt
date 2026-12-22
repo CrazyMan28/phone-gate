@@ -1,6 +1,7 @@
 package dev.kihi.phonegate.di
 
 import android.content.Context
+import android.os.SystemClock
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -14,12 +15,16 @@ import dev.kihi.phonegate.data.net.KtorGateServer
 import dev.kihi.phonegate.data.net.VpnTailnetAddressSource
 import dev.kihi.phonegate.domain.AppIdentity
 import dev.kihi.phonegate.domain.GateServer
+import dev.kihi.phonegate.domain.MonotonicClock
+import dev.kihi.phonegate.domain.OwnScreen
 import dev.kihi.phonegate.domain.PortFinder
 import dev.kihi.phonegate.domain.ShellBackend
 import dev.kihi.phonegate.domain.TailnetAddressSource
 import dev.kihi.phonegate.domain.WirelessDebugging
+import dev.kihi.phonegate.ui.ScreenGuard
 import javax.inject.Qualifier
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,10 +42,14 @@ abstract class AppModule {
     @Binds abstract fun wireless(impl: SystemWirelessDebugging): WirelessDebugging
     @Binds abstract fun tailnet(impl: VpnTailnetAddressSource): TailnetAddressSource
     @Binds abstract fun server(impl: KtorGateServer): GateServer
+    @Binds abstract fun ownScreen(impl: ScreenGuard): OwnScreen
 
     companion object {
         @Provides
         fun identity(@ApplicationContext context: Context) = AppIdentity(context.packageName)
+
+        @Provides
+        fun clock() = MonotonicClock { SystemClock.elapsedRealtime().milliseconds }
 
         @Provides
         @Singleton
